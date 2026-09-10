@@ -65,6 +65,20 @@ __instlist_rpm() {
     rpm -qa --qf '%{INSTALLTIME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n'
 }
 
+# Maps a period flag to a clearer header. Falls back to the raw flag
+# for anything not listed here (this-week, days N, on DATE, since/until
+# build their own heading later and override this).
+__rpm_period_label() {
+    case "$1" in
+        today)      echo "today (since midnight)" ;;
+        yesterday)  echo "yesterday (previous calendar day)" ;;
+        last-week)  echo "last 7 days (rolling, today excluded)" ;;
+        this-month) echo "this month (calendar month so far)" ;;
+        last-month) echo "last month (previous calendar month)" ;;
+        *)          echo "$1" ;;
+    esac
+}
+
 __display_rpm_packages() {
     local show_time="$1"
     local cache_status="$2"
@@ -504,7 +518,8 @@ rpm-installed() {
             END { for (d in count) printf "%s  %d\n", d, count[d] }
         ' "$RPM_INSTALLED_CACHE_FILE" | sort
     else
-        local heading="$arg"
+        local heading
+        heading=$(__rpm_period_label "$arg")
         if [[ -n "$on_date" ]]; then
             heading="$on_date"
         elif [[ "$arg" == "this-week" ]]; then
