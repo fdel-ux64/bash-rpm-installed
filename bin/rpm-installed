@@ -14,6 +14,8 @@ __rpm_installed_help() {
 	  rpm-installed [OPTION]
 	  rpm-installed days N             # last N days (rolling window)
 	  rpm-installed on DATE            # exact date, e.g. on 2026-05-15
+	  rpm-installed month YYYY-MM      # a specific month, e.g. month 2026-06
+	  rpm-installed month NAME YEAR    # a specific month, e.g. month june 2026
 	  rpm-installed since DATE [until DATE]
 	  rpm-installed count [OPTION] (including 'since … until …')
 	  rpm-installed --refresh  # rebuild cache
@@ -27,6 +29,7 @@ __rpm_installed_help() {
 	  last-week    Packages installed in the last 7 days (excludes today)
 	  this-month   Packages installed this calendar month
 	  last-month   Packages installed in the previous calendar month
+	  month YYYY-MM  Packages installed in a specific month, e.g. month 2026-06 or month june 2026
 
 	ALIASES:
 	  td  → today
@@ -50,6 +53,7 @@ __rpm_installed_help() {
 	  rpm-installed count this-week
 	  rpm-installed count last-week
 	  rpm-installed count on DATE
+	  rpm-installed count month YYYY-MM
 	  rpm-installed count per-day
 	  rpm-installed count per-week
 	  rpm-installed count since DATE [until DATE]
@@ -404,6 +408,7 @@ rpm-installed() {
     local e=""
     local n_days=0   # >0 when 'days N' was used; drives heading
     local on_date="" # non-empty when 'on DATE' was used; drives heading
+    local month_arg="" # non-empty when 'month YYYY-MM' was used; drives heading
 
     case "$arg" in
         today)
@@ -450,6 +455,46 @@ rpm-installed() {
             s=$parsed_on
             e=$(LC_ALL=en_US.UTF-8 date -d "$raw_date +1 day 00:00" +%s)
             on_date="$raw_date" ;;
+        month)
+            # Next positional arg(s) shift by 1 in count mode
+            local pos1_idx=$(( count_mode + 2 ))
+            local pos2_idx=$(( count_mode + 3 ))
+            local pos1="${!pos1_idx}"
+            local pos2="${!pos2_idx}"
+            if [[ -z "$pos1" ]]; then
+                echo "❌ 'month' requires a year-month  →  rpm-installed month 2026-06  or  rpm-installed month june 2026" >&2
+                return 1
+            fi
+
+            local canonical_ym=""
+            if [[ "$pos1" =~ ^[0-9]{4}-(0[1-9]|1[0-2])$ ]]; then
+                # YYYY-MM form, e.g. 2026-06
+                canonical_ym="$pos1"
+            elif [[ "$pos1" =~ ^[A-Za-z]+$ ]] && [[ "$pos2" =~ ^[0-9]{4}$ ]]; then
+                # Month name + year form, e.g. june 2026
+                local parsed_name
+                parsed_name=$(LC_ALL=en_US.UTF-8 date -d "1 $pos1 $pos2 00:00" +%s 2>/dev/null)
+                if [[ -z "$parsed_name" ]]; then
+                    echo "❌ Invalid month name: '$pos1'" >&2
+                    echo "   Expected a month name and year, e.g. rpm-installed month june 2026" >&2
+                    return 1
+                fi
+                canonical_ym=$(LC_ALL=en_US.UTF-8 date -d "@$parsed_name" +%Y-%m)
+            else
+                echo "❌ Invalid format for 'month': '$pos1'" >&2
+                echo "   Expected YYYY-MM (e.g. 2026-06) or a month name and year (e.g. june 2026)" >&2
+                return 1
+            fi
+
+            local parsed_month
+            parsed_month=$(LC_ALL=en_US.UTF-8 date -d "${canonical_ym}-01 00:00" +%s 2>/dev/null)
+            if [[ -z "$parsed_month" ]]; then
+                echo "❌ Invalid date for 'month': $canonical_ym" >&2
+                return 1
+            fi
+            s=$parsed_month
+            e=$(LC_ALL=en_US.UTF-8 date -d "${canonical_ym}-01 +1 month 00:00" +%s)
+            month_arg="$canonical_ym" ;;
         per-day)
             awk '{count[strftime("%Y-%m-%d",$1)]++} END{for(d in count) printf "%s  %d\n", d, count[d]}' \
                 "$RPM_INSTALLED_CACHE_FILE" | sort
@@ -522,6 +567,8 @@ rpm-installed() {
         heading=$(__rpm_period_label "$arg")
         if [[ -n "$on_date" ]]; then
             heading="$on_date"
+        elif [[ -n "$month_arg" ]]; then
+            heading=$(LC_ALL=en_US.UTF-8 date -d "${month_arg}-01" +'%B %Y')
         elif [[ "$arg" == "this-week" ]]; then
             local week_start_label today_label
             week_start_label=$(LC_ALL=en_US.UTF-8 date -d "@$this_week_start" '+%a %Y-%m-%d')
