@@ -9,7 +9,7 @@ A Bash shell script to list and analyze RPM packages by installation date, with 
 
 ## Features
 
-File-based caching makes repeated queries instant after the first run. Packages are grouped by installation date with per-group counts, and there's built-in aggregation for installation patterns (per-day/per-week). Package search looks up the full install history of any package by exact name or glob pattern (`kern*`, `*lib*`). No additional dependencies beyond standard RPM system tools, and the script can be sourced or executed directly.
+File-based caching makes repeated queries instant after the first run. Packages are grouped by installation date with per-group counts, and there's built-in aggregation for installation patterns (per-day/per-week). Package search looks up the full install history of any package by exact name or glob pattern (`kern*`, `*lib*`). `--reverse`/`-r` shows newest first, and `last N` lists the N most recently installed packages regardless of date. No additional dependencies beyond standard RPM system tools, and the script can be sourced or executed directly.
 
 Useful for Fedora, RHEL, CentOS, Rocky Linux, AlmaLinux, openSUSE, and other RPM-based distributions.
 
@@ -85,6 +85,12 @@ rpm-installed package cups
 # Look up all kernel packages (no quoting needed in Bash)
 rpm-installed package kern*
 
+# The 10 most recently installed packages, any date
+rpm-installed last 10
+
+# Last 7 days, newest first
+rpm-installed days 7 --reverse
+
 # Today's installations, with install time
 rpm-installed today --time
 ```
@@ -154,9 +160,11 @@ rpm-installed month YYYY-MM
 rpm-installed month NAME YEAR
 rpm-installed count [OPTION]
 rpm-installed since DATE [until DATE]
+rpm-installed last N
 rpm-installed package NAME
 rpm-installed package PATTERN
 rpm-installed --time | -t     # add to any date-based query, any position
+rpm-installed --reverse | -r  # newest first, any position
 rpm-installed --refresh
 rpm-installed --help
 ```
@@ -174,6 +182,7 @@ rpm-installed --help
 | `this-month` | `tm`  | Current calendar month                       |
 | `last-month` | `lm`  | Previous calendar month                      |
 | `month YYYY-MM` / `month NAME YEAR` | | A specific month — e.g. `month 2026-06` or `month june 2026` |
+| `last N`     |       | The N most recently installed packages, any date |
 
 ### Package Search
 
@@ -196,6 +205,19 @@ Can be placed anywhere in the arguments:
 rpm-installed today --time
 rpm-installed -t days 3
 rpm-installed since 2026-07-01 --time
+```
+
+### Order
+
+| Flag             | Description                                                                     |
+| ---------------- | ------------------------------------------------------------------------------- |
+| `--reverse`/`-r` | Show newest first, on date queries, `last N`, `package` search and count output |
+
+Can be placed anywhere in the arguments. `last N` can be combined with `since`/`until` to get the N newest within a range. It cannot be combined with `count`.
+
+```bash
+rpm-installed days 7 --reverse
+rpm-installed -r last 10
 ```
 
 ### Analytics Options
@@ -267,6 +289,17 @@ rpm-installed month jun 2026
 
 # Count packages in a specific month
 rpm-installed count month 2026-06
+```
+
+### Most Recent and Reverse Order
+
+```bash
+rpm-installed last 10                     # the 10 most recently installed packages
+rpm-installed last 10 --reverse           # same, newest first
+rpm-installed last 10 since 2026-11-01    # the 10 newest within a range
+rpm-installed days 7 -r                   # last 7 days, newest first
+rpm-installed package kern* -r            # kernel history, newest first
+rpm-installed count per-day -r            # per-day counts, newest first
 ```
 
 ### Analytics (Statistics Only)
@@ -389,6 +422,13 @@ bash-rpm-installed/
 ---
 
 ## Changelog
+
+**v3.9.0 – Reverse Order and last N**
+
+- Added `--reverse`/`-r` flag: show newest first. Works with date queries, `last N`, `package` search and count output. Can be placed anywhere in the arguments
+- Added `last N` subcommand: the N most recently installed packages regardless of date. Combine with `since`/`until` for the N newest within a range. Cannot be combined with `count`
+- Fixed `package` search mis-reading names that contain a hyphen followed by a digit, such as `java-21-openjdk`
+- Ported from fish-rpm-installed v3.9 — in sync
 
 **v3.8.0 – Month Subcommand**
 
