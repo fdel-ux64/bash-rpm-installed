@@ -17,9 +17,11 @@ __rpm_installed_help() {
 	  rpm-installed month YYYY-MM      # a specific month, e.g. month 2026-06
 	  rpm-installed month NAME YEAR    # a specific month, e.g. month june 2026
 	  rpm-installed since DATE [until DATE]
+	  rpm-installed last N             # the N most recent installs, any date
 	  rpm-installed count [OPTION] (including 'since … until …')
 	  rpm-installed --refresh  # rebuild cache
 	  rpm-installed [OPTION] --time    # show install time (HH:MM) per package
+	  rpm-installed [OPTION] --reverse # newest first
 
 	OPTIONS:
 	  today        Packages installed today
@@ -30,6 +32,7 @@ __rpm_installed_help() {
 	  this-month   Packages installed this calendar month
 	  last-month   Packages installed in the previous calendar month
 	  month YYYY-MM  Packages installed in a specific month, e.g. month 2026-06 or month june 2026
+	  last N       The N most recently installed packages, any date
 
 	ALIASES:
 	  td  → today
@@ -46,6 +49,12 @@ __rpm_installed_help() {
 	    rpm-installed today --time
 	    rpm-installed -t days 3
 	    rpm-installed since 2026-07-01 --time
+
+	ORDER:
+	  Add --reverse (or -r) to show newest first. Works with date queries,
+	  'last N', 'package' and count output. Can be placed anywhere.
+	    rpm-installed days 7 --reverse
+	    rpm-installed -r last 10
 
 	COUNT / STATS:
 	  rpm-installed count today
@@ -267,16 +276,26 @@ rpm-installed() {
     # relies on positional indices, e.g. 'days N', 'on DATE') is unaffected
     # regardless of where the user places the flag.
     local show_time=0
+    local reverse=0
     local -a __rpm_filtered_args=()
     local __rpm_arg_lc
     for a in "$@"; do
         __rpm_arg_lc=$(echo "$a" | tr '[:upper:]' '[:lower:]')
         case "$__rpm_arg_lc" in
             --time|-t) show_time=1 ;;
+            --reverse|-r) reverse=1 ;;
             *) __rpm_filtered_args+=("$a") ;;
         esac
     done
     set -- "${__rpm_filtered_args[@]}"
+
+    # Sort flags used by every listing: oldest first by default, newest first with --reverse
+    local sort_args="-n"
+    local date_sort=""
+    if [[ $reverse -eq 1 ]]; then
+        sort_args="-rn"
+        date_sort="-r"
+    fi
 
     local arg="${1:-}"
     [[ -n "$arg" ]] && arg=$(echo "$arg" | tr '[:upper:]' '[:lower:]')
@@ -354,9 +373,9 @@ rpm-installed() {
         while IFS= read -r line; do
             ts="${line%% *}"
             nevra="${line#* }"
-            # Extract NAME: everything before the first -<digit> sequence
-            pkg_name=$(grep -oP '^.+?(?=-[0-9])' <<< "$nevra" 2>/dev/null)
-            [[ -z "$pkg_name" ]] && pkg_name="$nevra"   # fallback for gpg-pubkey etc.
+            # Extract NAME: strip the trailing -VERSION-RELEASE.ARCH (last two hyphen fields)
+            pkg_name="${nevra%-*-*}"
+            [[ -z "$pkg_name" ]] && pkg_name="$nevra"   # safety fallback
 
             # Match: use case for glob (fnmatch), exact string compare otherwise
             hit=0
@@ -364,7 +383,7 @@ rpm-installed() {
                 $raw_pattern) hit=1 ;;
             esac
             [[ $hit -eq 1 ]] && matched+=("$line")
-        done < <(sort -n "$RPM_INSTALLED_CACHE_FILE")
+        done < <(sort $sort_args "$RPM_INSTALLED_CACHE_FILE")
 
         __display_rpm_package_search "$raw_pattern" "file cache" "${matched[@]}"
         return 0
@@ -409,6 +428,7 @@ rpm-installed() {
     local n_days=0   # >0 when 'days N' was used; drives heading
     local on_date="" # non-empty when 'on DATE' was used; drives heading
     local month_arg="" # non-empty when 'month YYYY-MM' was used; drives heading
+    local last_n=0   # >0 when 'last N' was used; drives heading and limit
 
     case "$arg" in
         today)
@@ -495,13 +515,28 @@ rpm-installed() {
             s=$parsed_month
             e=$(LC_ALL=en_US.UTF-8 date -d "${canonical_ym}-01 +1 month 00:00" +%s)
             month_arg="$canonical_ym" ;;
+        last)
+            if [[ $count_mode -eq 1 ]]; then
+                echo "❌ 'last' can't be combined with count" >&2
+                return 1
+            fi
+            local last_raw="${2:-}"
+            if [[ -z "$last_raw" ]]; then
+                echo "❌ 'last' requires a number  →  rpm-installed last 10" >&2
+                return 1
+            fi
+            if ! [[ "$last_raw" =~ ^[1-9][0-9]*$ ]]; then
+                echo "❌ 'last' expects a positive integer, got: '$last_raw'" >&2
+                return 1
+            fi
+            last_n=$last_raw ;;
         per-day)
             awk '{count[strftime("%Y-%m-%d",$1)]++} END{for(d in count) printf "%s  %d\n", d, count[d]}' \
-                "$RPM_INSTALLED_CACHE_FILE" | sort
+                "$RPM_INSTALLED_CACHE_FILE" | sort $date_sort
             return ;;
         per-week)
             awk '{count[strftime("%Y-W%V",$1)]++} END{for(w in count) printf "%s  %d\n", w, count[w]}' \
-                "$RPM_INSTALLED_CACHE_FILE" | sort
+                "$RPM_INSTALLED_CACHE_FILE" | sort $date_sort
             return ;;
         since|until|on|this-week)
             ;;          # handled above or by the for-loop below — do nothing here
@@ -561,7 +596,7 @@ rpm-installed() {
                 count[strftime("%Y-%m-%d",$1)]++
             }
             END { for (d in count) printf "%s  %d\n", d, count[d] }
-        ' "$RPM_INSTALLED_CACHE_FILE" | sort
+        ' "$RPM_INSTALLED_CACHE_FILE" | sort $date_sort
     else
         local heading
         heading=$(__rpm_period_label "$arg")
@@ -576,6 +611,8 @@ rpm-installed() {
             heading="$week_start_label → $today_label"
         elif (( n_days > 0 )); then
             heading="last $n_days days"
+        elif (( last_n > 0 )); then
+            heading="last $last_n installed"
         elif [[ $freeform_date -eq 1 ]]; then
             heading="since $(LC_ALL=en_US.UTF-8 date -d "@$s" +%Y-%m-%d)"
             if [[ -n "$until_epoch" ]]; then
@@ -584,11 +621,16 @@ rpm-installed() {
             fi
         fi
 
+        local tail_arg="+1"
+        if (( last_n > 0 )); then
+            tail_arg="$last_n"
+        fi
+
         local -a result=()
         while IFS= read -r line; do
             result+=("$line")
         done < <(awk -v s="$s" -v e="$e" '$1>=s && (e=="" || $1<e)' \
-                     "$RPM_INSTALLED_CACHE_FILE" | sort -n)
+                     "$RPM_INSTALLED_CACHE_FILE" | sort -n | tail -n "$tail_arg" | sort $sort_args)
 
         __display_rpm_packages "$show_time" "file cache" "$heading" "${result[@]}"
     fi
